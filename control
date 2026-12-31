@@ -1,0 +1,10 @@
+Package: com.jiboteng.wechatnativecam
+Name: 微信官替相机
+Version: 0.4.34
+Architecture: iphoneos-arm64
+Description: 把微信内的拍摄界面换成苹果原生相机那样的界面：照片/视频切换、.5/1×/2/3 镜头变焦、捏合缩放、原画质不压缩。只在微信内生效，不影响其他 App。适用于 iOS 15.0–17.3.1，无根与隐根均可安装。
+Maintainer: 季伯腾
+Author: 季伯腾
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<= 17.3.1)
+Homepage: https://xiaohuoche1.github.io/jibo-repo/

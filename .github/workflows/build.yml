@@ -1,0 +1,97 @@
+name: Build WeChatNativeCam
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build rootless + roothide (${{ matrix.os }})
+    # macos-latest / macos-14 排队排不上，macos-15 也经常 15 分钟抢不到 runner。
+    # 三个 macOS 镜像各试一次，哪个先拿到 runner 就用它的产物，其余取消。
+    # 两个引擎在同一个 job 里顺序编译，只抢一次队列。
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_ANALYTICS: 1
+      HOMEBREW_NO_ENV_HINTS: 1
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install ldid and dpkg
+        timeout-minutes: 12
+        run: |
+          set -e
+          brew install ldid dpkg || (brew update --quiet && brew install ldid dpkg)
+          command -v ldid && dpkg-deb --version | head -2
+
+      - name: Install roothide/theos
+        run: |
+          git clone --recursive --depth 1 https://github.com/roothide/theos.git "$HOME/theos"
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+          echo "$HOME/theos/bin" >> "$GITHUB_PATH"
+
+      - name: Build and verify both packages
+        env:
+          LC_ALL: C
+        run: |
+          set -e
+          for scheme in rootless roothide; do
+            echo "===== building $scheme ====="
+            make clean package \
+              THEOS_PACKAGE_SCHEME=$scheme \
+              THEOS_PACKAGE_DEBUG=0 \
+              FINALPACKAGE=1
+            echo "===== verifying $scheme ====="
+            ls -lh packages/
+            shasum -a 256 packages/*.deb
+            rm -rf /tmp/pkgcheck && mkdir -p /tmp/pkgcheck
+            dpkg-deb -x packages/*.deb /tmp/pkgcheck
+            DYLIB=$(find /tmp/pkgcheck -name "WeChatNativeCam.dylib" | head -1)
+            PREFS=$(find /tmp/pkgcheck -name "WeChatNativeCamPrefs" -type f | head -1)
+            QR=$(find /tmp/pkgcheck -name "SponsorQR.png" | head -1)
+            echo "dylib: $DYLIB"
+            echo "prefs: $PREFS"
+            echo "qr: $QR"
+            test -n "$DYLIB" && test -n "$PREFS" && test -n "$QR"
+            lipo -info "$DYLIB"
+            lipo -info "$DYLIB" | grep -q "arm64e" || { echo "ERROR: dylib missing arm64e slice"; exit 1; }
+            lipo -info "$PREFS"
+            lipo -info "$PREFS" | grep -q "arm64e" || { echo "ERROR: prefs missing arm64e slice"; exit 1; }
+            dpkg-deb -I packages/*.deb
+            for deb in packages/*.deb; do
+              mv "$deb" "$deb.$scheme"
+            done
+            rm -rf /tmp/pkgcheck
+          done
+          ls -lh packages/
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: WeChatNativeCam-debs-${{ matrix.os }}
+          path: packages/*.deb.*
+          if-no-files-found: error
